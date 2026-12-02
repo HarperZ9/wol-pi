@@ -5,63 +5,44 @@
 
 # wol-pi
 
-Wake a Windows PC from your phone through a Pi on your tailnet.
-
-```
-curl -fsSL https://tailscale.com/install.sh | sudo bash
-```
+Wake a Windows workstation from your phone through a Raspberry Pi relay on your private Tailscale network.
 
 [![CI](https://github.com/HarperZ9/wol-pi/actions/workflows/ci.yml/badge.svg)](https://github.com/HarperZ9/wol-pi/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-e6e1d6?style=flat-square&labelColor=1a1712)](https://github.com/HarperZ9/wol-pi/blob/main/LICENSE)
 ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-e6e1d6?style=flat-square&labelColor=1a1712)
 
-`wol-pi` wakes a Windows PC from a phone without exposing the relay to the public internet. The usual deployment is a Raspberry Pi on the same LAN as the PC, reachable through Tailscale, serving a single mobile-first web button.
+## Tools Are Philosophy
+
+Sovereign computing starts with owning your own hardware and power state without routing wake credentials through third-party cloud brokers. `wol-pi` keeps remote workstation power control private, inspectable, and zero-dependency: a Raspberry Pi on your LAN listens only over an encrypted Tailscale tailnet and emits a deterministic Layer-2 magic packet on command.
+
+Part of Zain Dana Harper's Sovereign Epistemics Stack ([harperz9.github.io](https://harperz9.github.io/)), alongside [BuildLang v2.1.0](https://github.com/HarperZ9/buildlang), [The Playground (Superframe v2.1.0)](https://github.com/HarperZ9/superframe), [The Flywheel v2.2.0](https://github.com/HarperZ9/flywheel), and [The Commons (CMMNS v3.12.0)](https://github.com/HarperZ9/cmmns).
 
 ```text
 phone or tablet
   -> Tailscale tailnet
-  -> Raspberry Pi relay
+  -> Raspberry Pi relay (wol_server.py)
   -> LAN broadcast magic packet
-  -> Windows PC wakes
+  -> Windows workstation wakes
 ```
 
-## Current status
+## Capabilities
 
-This is a small, working utility with a deliberately narrow runtime:
+- **Zero runtime dependencies:** Pure Python 3.11+ standard library HTTP and UDP broadcast relay (`wol_server.py`).
+- **Hardened Linux service:** `systemd/wol-pi.service` enforces `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, and `PrivateTmp`.
+- **Mobile UI and REST API:** One-tap mobile web interface plus `/health`, `/targets`, and `POST /wake`.
+- **Optional shared-token gate:** Supports an explicit shared-token header layered over Tailscale tailnet authentication.
+- **Automated Windows NIC preparation:** `scripts/windows-wol-prep.ps1` configures adapter wake capabilities and power settings cleanly.
 
-- CPython standard library only.
-- Hardened systemd unit for Raspberry Pi deployment.
-- Mobile web UI plus HTTP API: `/health`, `/targets`, and `POST /wake`.
-- Optional shared-token header layered on top of the private tailnet.
-- Public examples use placeholders only. Do not commit real MAC addresses, tailnet hostnames, or live tokens.
+## Getting Started (User Walkthrough)
 
-## Public surface
+### 1. Hardware Prerequisites
 
-For users, this repo provides the Pi service, the mobile wake page, a Windows one-time prep script, and deployment documentation.
+- Raspberry Pi Zero 2 W (or any Raspberry Pi) on the same Layer-2 LAN broadcast domain as the target Windows PC. Ethernet is preferred; Wi-Fi works when the router forwards UDP broadcast packets.
+- Tailscale installed on both the Raspberry Pi and your phone or laptop.
 
-The practical security model is simple: keep the relay on a private overlay network, bind it to a Pi on the same broadcast domain as the target machine, and optionally require a shared token for `POST /wake`.
-
-## Developer surface
-
-For maintainers, the repo is intentionally easy to inspect:
-
-- `wol_server.py` is the whole Python relay.
-- `web/` contains the static mobile UI.
-- `config.example.json` documents the runtime config schema.
-- `systemd/wol-pi.service` carries the Linux service hardening.
-- `scripts/windows-wol-prep.ps1` handles the Windows NIC and power settings.
-
-## Hardware
-
-- Raspberry Pi Zero 2 W or any Pi with network access.
-- MicroSD card, power supply, and network connection.
-- Ethernet from the Pi to the same LAN as the PC is preferred. Wi-Fi can work when the router forwards broadcast packets correctly.
-
-## Install on the Pi
+### 2. Install on the Raspberry Pi
 
 ```bash
-# flash Raspberry Pi OS Lite, boot, and SSH in
-
 curl -fsSL https://tailscale.com/install.sh | sudo bash
 sudo tailscale up
 
@@ -73,74 +54,74 @@ sudo nano /etc/wol-pi/config.json
 sudo systemctl restart wol-pi
 ```
 
-The config is a JSON file. Leave `token` empty to disable the optional shared-token layer, or set it locally after install.
+Configure `/etc/wol-pi/config.json` locally on the Pi (never commit real MAC addresses, tailnet hostnames, or tokens):
 
 ```json
 {
   "token": "",
   "broadcast": "255.255.255.255",
   "targets": {
-    "desktop-pc": "AA-BB-CC-DD-EE-FF"
+    "workstation": "AA:BB:CC:DD:EE:FF"
   }
 }
 ```
 
-Tail the service logs:
+Inspect live service logs at any time:
 
 ```bash
 journalctl -u wol-pi -f
 ```
 
-## Prepare the Windows PC
+### 3. Prepare the Windows Workstation
 
-Run once from an elevated PowerShell prompt:
+Run once from an elevated PowerShell prompt on the target Windows PC, then enable Wake on LAN (PCIe Wake-Up) in UEFI/BIOS:
 
 ```powershell
 .\scripts\windows-wol-prep.ps1
 ```
 
-Then enable Wake on LAN in BIOS or UEFI. Common labels include Wake on LAN, PCIe Wake-Up, or Power On by PCI-E Device.
+### 4. Wake from Your Phone
 
-## Use from a phone
+1. Connect your phone to your Tailscale tailnet.
+2. Open `http://<pi-tailnet-ip>:8080/` in your mobile browser and pin it to your home screen.
+3. Tap the target button to broadcast the magic packet and wake the workstation for SSH, RDP, or local GPU compute jobs.
 
-1. Connect the phone to the same Tailscale tailnet.
-2. Open `http://<pi-hostname>:8080/` or the Pi Tailscale IP.
-3. Tap the wake button.
-4. Wait for boot, then connect by RDP or your normal remote-desktop path.
+## Developer Walkthrough and Verification
 
-Add the page to the phone home screen for one-tap access.
+Repository layout:
 
-## Development
+- `wol_server.py`: HTTP API and UDP magic-packet broadcaster.
+- `web/`: mobile-first static control surface.
+- `config.example.json` and `examples/config.demo.json`: validated configuration schemas.
+- `systemd/wol-pi.service`: hardened Linux unit definition.
+- `scripts/windows-wol-prep.ps1`: Windows NIC power configuration script.
 
-Run the local verification slice before committing:
+Run the full verification suite locally before opening a pull request:
 
 ```bash
-python -m json.tool config.example.json
-python -m json.tool examples/config.demo.json
+python -m json.tool config.example.json > /dev/null
+python -m json.tool examples/config.demo.json > /dev/null
 python -m py_compile wol_server.py
-git diff --check
+python scripts/check_art_receipts.py
 ```
 
-Runtime and API details are in [USAGE.md](USAGE.md). Contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Full API routes and operational notes live in [USAGE.md](USAGE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Security
+## Sovereign Stack and BuildLang v2.1.0 Migration Bridge
 
-- Keep the relay private to your tailnet or LAN.
-- Do not forward the service directly to the public internet.
-- Do not commit `/etc/wol-pi/config.json`, local MAC addresses, hostnames, service logs, or shared tokens.
-- Prefer a long local token when multiple people can reach the tailnet relay.
-- The systemd unit runs as an unprivileged user with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, and `PrivateTmp`.
+`wol-pi` serves as the physical homelab power-orchestration node for remote RTX 4090 and local cluster builds across the Sovereign Epistemics Stack:
 
-## Troubleshooting
+- **Porting to BuildLang v2.1.0 (`BuildSDK` and `buildc port`):** The 102-byte IEEE 802.3 magic-packet framing (`6x 0xFF` sync stream + `16x` 48-bit MAC repetition) and deterministic config parser map directly into zero-C `BuildLang v2.1.0` (`HarperZ9/buildlang`, `GAPS=0`, `BuildOS` bare-metal/ARM64/x86-64 network stack) via `buildc port` or `BuildSDK` (`N109`) for single-binary static deployment with zero Python runtime footprint.
+- **Accountable Execution:** Pair `POST /wake` workflows with [The Flywheel v2.2.0](https://github.com/HarperZ9/flywheel) (`accountable-surface` default-deny capability approvals and `engine-receipt/1` action trails) when waking GPU nodes for automated evaluation or rendering batches.
 
-If the packet sends but the PC does not wake, check BIOS Wake on LAN, Windows Fast Startup, Ethernet link lights, NIC wake settings, and VLAN/broadcast boundaries.
+## Security Posture
 
-The Pi must be on the same L2 broadcast domain as the target PC unless you modify the relay for unicast packets to a known IP.
+- Bind the relay strictly to your private Tailscale interface or local LAN; never port-forward `wol-pi` to the public internet.
+- Keep `/etc/wol-pi/config.json`, hardware MAC addresses, tailnet hostnames, and shared tokens untracked on local storage only.
+- Enable a high-entropy local `token` whenever multiple devices share the same tailnet.
 
 ## License
 
-MIT. Copyright 2026 Zain Dana Harper.
+MIT License. Copyright (c) 2026 Zain Dana Harper. See [LICENSE](LICENSE).
 
----
-
-Built by **[Zain Dana Harper](https://harperz9.github.io)** in Seattle: evidence-first tools that leave a re-checkable artifact behind. The full workbench is at [Project Telos](https://harperz9.github.io).
+Built by **[Zain Dana Harper](https://harperz9.github.io/)** in Seattle. Explore the full Sovereign Epistemics Stack at [harperz9.github.io](https://harperz9.github.io/).
